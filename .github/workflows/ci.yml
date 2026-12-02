@@ -41,9 +41,10 @@ jobs:
 
       # Clippy checks the desktop host too, which links against these on Linux
       # (Tauri's webview and GTK, ALSA for cpal and midir).
-      - run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
+      # Cached between runs: an Ubuntu mirror can take minutes to install them.
+      - uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
 
       # dtolnay/rust-toolchain is versioned by branch, not release: @stable is
       # always the current stable Rust.
@@ -269,9 +270,9 @@ jobs:
       - uses: actions/checkout@v7
       # What `lint-rust` installs: the host links against these on Linux.
       - if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
       # The WASM Plugin tests build the test and example Plugins for wasm32
       # and run them in wasmtime.
       - uses: dtolnay/rust-toolchain@stable
@@ -322,9 +323,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
       # The CMake build, the SDK it fetched included, from the last run with
       # the same sources: the SDK, most of the build, isn't compiled again,
       # and only what changed is. A changed CMakeLists or source makes a new
