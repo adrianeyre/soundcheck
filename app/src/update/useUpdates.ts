@@ -74,7 +74,7 @@ export function useUpdates(updater: Updater | null, { mayDiscard = () => true }:
       live = false;
     };
     // Once per start, for this platform's updater.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps, react/exhaustive-effect-dependencies
   }, [updater]);
 
   const install = async () => {

@@ -244,7 +244,11 @@ async fn it_answers_a_health_check() {
     assert!(response.ends_with("Soundcheck Relay\n"), "{response}");
 }
 
-#[tokio::test]
+// On the multi-threaded runtime the Relay runs on (`#[tokio::main]`): on one
+// thread, with the test's three clients on it too, hyper (from 1.13) reads
+// Alice's frames faster than Sam's task is given turns to send them on, and
+// lets Sam go with Bob, which a real Relay's worker threads don't.
+#[tokio::test(flavor = "multi_thread")]
 async fn a_member_too_far_behind_is_let_go_and_the_rest_carry_on() {
     // Alice sends 16 MiB a second; Sam keeps up and Bob takes nothing,
     // until more is waiting for him than the backlog and the network
