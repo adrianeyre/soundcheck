@@ -1,0 +1,16 @@
+# Coverage from CI (`.github/workflows/ci.yml`): the engine and SDK (Rust,
+# cargo-llvm-cov), the UI's tests in shards, and the website's, each a flag
+# that Codecov merges into one report. Its statuses inform and never block a
+# pull request; the checks that must pass are CI's own.
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+comment:
+  layout: "condensed_header, condensed_files, condensed_footer"
+  require_changes: true

@@ -95,5 +95,16 @@ export default defineConfig({
   plugins: [react(), crawlerFiles(), prerender(), deployStamp()],
   server: { port: 5146, strictPort: true },
   preview: { port: 5146, strictPort: true },
-  test: { environment: "node" },
+  test: {
+    environment: "node",
+    coverage: {
+      // Off unless `--coverage` asks for it, as CI does. lcov for Codecov,
+      // which merges each shard's.
+      provider: "v8",
+      reporter: ["text-summary", "lcov"],
+      include: ["src/**"],
+      // The vendored Stageshow kit isn't this site's code.
+      exclude: ["src/kit/**"],
+    },
+  },
 });
