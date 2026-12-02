@@ -40,6 +40,13 @@ export interface GeminiChoice {
 /** The SDK's HTTP settings: a gateway's base URL and headers, and, in tests, a stub `fetch`. */
 export type GeminiOptions = Pick<HttpOptions, "fetch" | "baseUrl" | "headers" | "retryOptions">;
 
+/**
+ * The Gemini API version the Assistant talks to. The SDK's default moved to
+ * `v1` in its 3.0; the tools' JSON Schema declarations and thinking levels
+ * are `v1beta`'s, which every Request has used, so it stays.
+ */
+const API_VERSION = "v1beta";
+
 /** Room for a long reply, thinking included, as for Claude. */
 const MAX_TOKENS = 16_000;
 
@@ -59,14 +66,14 @@ export function geminiConversations(
   choice: GeminiChoice,
   capabilities: Capabilities,
 ): StartConversation {
-  const client = new GoogleGenAI({ apiKey, httpOptions: options });
+  const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: API_VERSION, ...options } });
   return (request, project, library, soFar, mode) =>
     conversation(client, choice, capabilities, requestOpening(request, project, library, soFar, mode));
 }
 
 /** A one-off exchange with Gemini (`StartExchange`), on the same key and model as its Requests. */
 export function geminiExchanges(apiKey: string, options: GeminiOptions, choice: GeminiChoice, capabilities: Capabilities): StartExchange {
-  const client = new GoogleGenAI({ apiKey, httpOptions: options });
+  const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: API_VERSION, ...options } });
   return (system, message) => conversation(client, choice, capabilities, { system, earlier: [], first: () => message });
 }
 

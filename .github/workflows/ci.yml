@@ -8,6 +8,9 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
 
 # A new push to a pull request makes the run for the previous one worthless.
 concurrency:
@@ -22,28 +25,26 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
   CARGO_TERM_COLOR: always
 
-# The four checks `CLAUDE.md` asks for run as parallel jobs rather than one
-# after another, and each job does its part once: the WASM package is built a
-# single time for typecheck, UI tests and the build, instead of once per script.
+# Every check runs as a job of its own, all at once: none waits for another,
+# so a run takes as long as its slowest job (about three minutes with warm
+# caches), not the sum of them. Where one job was the slowest, it is split:
+# Rust and JavaScript lint apart, the UI tests in shards, the ASIO build apart
+# from the desktop tests, and the VST3 SDK's build cached. Each job that runs
+# tests sends its coverage to Codecov, which merges them; a failed upload
+# never fails the run.
 jobs:
-  lint:
+  # `cargo fmt` and Clippy: the Rust half of `pnpm lint`.
+  lint-rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       # Clippy checks the desktop host too, which links against these on Linux
       # (Tauri's webview and GTK, ALSA for cpal and midir).
-      - run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
-
-      # Reads the pnpm version from `packageManager` in package.json.
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
+      # Cached between runs: an Ubuntu mirror can take minutes to install them.
+      - uses: awalsh128/cache-apt-pkgs-action@v2
         with:
-          node-version: 26
-          cache: pnpm
+          packages: libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
 
       # dtolnay/rust-toolchain is versioned by branch, not release: @stable is
       # always the current stable Rust.
@@ -53,29 +54,79 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  # oxlint, the check that the example Plugins use only the SDK (the rest of
+  # `pnpm lint`), and the scripts' own tests: that check's, the web build
+  # check's (`app` runs that check on its build), the Windows and macOS sign
+  # commands' and the updater's.
+  lint-js:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Reads the pnpm version from `packageManager` in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
       - run: pnpm install --frozen-lockfile
-      # Includes the check that the example Plugins use only the SDK.
-      - run: pnpm lint
-      # That check's own tests, the web build check's (`app` runs that check
-      # on its build), the Windows and macOS sign commands' and the updater's.
+      - run: pnpm exec oxlint --deny-warnings
+      # Reads the workspace from `cargo metadata`, which needs no build.
+      - run: node scripts/check-example-plugins.ts
       - run: node --test scripts/check-example-plugins.test.ts scripts/check-web-build.test.ts scripts/sign-windows.test.ts scripts/sign-macos.test.ts scripts/updater.test.ts
 
+  # The engine, the Plugin SDK, the test Plugins' own checks of their expected
+  # output, and the example Plugins' own tests. The desktop and app jobs
+  # build all four Plugins for wasm32 and play them through wasmtime and
+  # WebAssembly; the desktop host's tests are the `desktop` job's.
   engine:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # The desktop host's tests are the `desktop` job's.
-      - run: cargo test -p soundcheck-engine
-      # The Plugin SDK, the test Plugins' own checks of their expected output,
-      # and the example Plugins' own tests. The desktop and app jobs build all
-      # four Plugins for wasm32 and play them through wasmtime and WebAssembly.
       - run: >-
-          cargo test -p soundcheck-sdk -p soundcheck-test-effect -p soundcheck-test-instrument
+          cargo test -p soundcheck-engine -p soundcheck-sdk -p soundcheck-test-effect -p soundcheck-test-instrument
           -p soundcheck-example-bitcrusher -p soundcheck-example-wavetable
 
-  # typecheck, the UI tests and the build: all three need the WASM package.
+  # The same tests again, instrumented, for their coverage, beside `engine`
+  # rather than in its place: instrumented code is slower, so the tests that
+  # time the engine against real time are `engine`'s alone.
+  engine-coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      # cargo-llvm-cov builds into a target folder of its own.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/llvm-cov-target"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - run: >-
+          cargo llvm-cov --lcov --output-path lcov.info
+          -p soundcheck-engine -p soundcheck-sdk -p soundcheck-test-effect -p soundcheck-test-instrument
+          -p soundcheck-example-bitcrusher -p soundcheck-example-wavetable
+          -- --skip fit_in_the_load_budget --skip faster_than_real_time
+      - if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: lcov.info
+          disable_search: true
+          flags: engine
+          name: engine
+          fail_ci_if_error: false
+
+  # typecheck and the build: both need the WASM package, built once here.
   app:
     runs-on: ubuntu-latest
     steps:
@@ -97,10 +148,52 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm engine:build
       - run: pnpm --filter @soundcheck/app typecheck
-      - run: pnpm --filter @soundcheck/app test
       - run: pnpm --filter @soundcheck/app build
       # The one build works under a sub-path as well as at `/` (ADR 0006).
       - run: node scripts/check-web-build.ts
+
+  # The UI tests, the longest part of what `app` did, in shards that run at
+  # once, each with its own WASM package and coverage.
+  app-test:
+    name: app-test (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      # One cache for the three shards, which build the same WASM package.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: app-test
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm engine:build
+      - run: pnpm --filter @soundcheck/app test --coverage --shard="$SHARD/3"
+        env:
+          SHARD: ${{ matrix.shard }}
+      - if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: app/coverage/lcov.info
+          disable_search: true
+          flags: app
+          name: app-${{ matrix.shard }}
+          fail_ci_if_error: false
 
   # The website at the root of GitHub Pages (ADR 0017). It doesn't need the
   # engine, so it runs apart from `app`.
@@ -118,8 +211,17 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @soundcheck/site typecheck
-      - run: pnpm --filter @soundcheck/site test
+      - run: pnpm --filter @soundcheck/site test --coverage
       - run: pnpm --filter @soundcheck/site build
+      - if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: site/coverage/lcov.info
+          disable_search: true
+          flags: site
+          name: site
+          fail_ci_if_error: false
 
   # The Relay (ADR 0007): its tests, and its container image, built and
   # tried for every change. Once a change is on `main` the image goes to the
@@ -138,7 +240,7 @@ jobs:
       # The image starts and answers its health check.
       - run: |
           docker run --detach --rm --publish 8080:8080 --name relay soundcheck-relay
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl --fail --silent http://127.0.0.1:8080/; then docker stop relay; exit 0; fi
             sleep 1
           done
@@ -157,7 +259,7 @@ jobs:
   # The desktop app ships on Windows first (ADR 0002), and on Linux (#71) and
   # macOS (#72) too, so its host is tested on all three. There is no audio
   # device on any runner: the tests render into buffers. Clippy for it runs
-  # in `lint`.
+  # in `lint-rust`, and for its `asio` build in `desktop-asio`.
   desktop:
     strategy:
       fail-fast: false
@@ -166,26 +268,44 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      # What `lint` installs: the host links against these on Linux.
+      # What `lint-rust` installs: the host links against these on Linux.
       - if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
       # The WASM Plugin tests build the test and example Plugins for wasm32
-      # and run them in wasmtime. Clippy is for the `asio` build below.
+      # and run them in wasmtime.
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-          components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p soundcheck-desktop
-      # The `asio` feature (the README's "Low latency: ASIO") compiles, so it
-      # can't break unseen. With CPAL_ASIO_DIR unset, cpal's asio-sys
-      # downloads the ASIO SDK from Steinberg into the runner's temp folder
-      # itself, and nothing redistributes it; its bindgen finds the LLVM the
-      # Windows runner has installed.
-      - if: runner.os == 'Windows'
-        run: cargo clippy -p soundcheck-desktop --all-targets --features asio -- -D warnings
+
+  # The `asio` feature (the README's "Low latency: ASIO") compiles, so it
+  # can't break unseen. The ASIO SDK is downloaded from Steinberg here, into
+  # the runner's temp folder, and nothing redistributes it; its bindgen finds
+  # the LLVM the Windows runner has installed. Apart from `desktop`, so the
+  # Windows row isn't twice as long.
+  desktop-asio:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      # cpal's asio-sys downloads the SDK itself when CPAL_ASIO_DIR is unset,
+      # then takes the first folder in the temp folder whose name starts
+      # with "asio" for it, which on the runner isn't always the SDK's. So
+      # the SDK is unpacked to a folder of its own and CPAL_ASIO_DIR names it.
+      - shell: bash
+        run: |
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/asiosdk.zip" https://www.steinberg.net/asiosdk
+          unzip -q "$RUNNER_TEMP/asiosdk.zip" -d "$RUNNER_TEMP/asiosdk"
+          sdk=$(dirname "$(find "$RUNNER_TEMP/asiosdk" -maxdepth 3 -type d -name host | head -n 1)")
+          test -d "$sdk/common"
+          echo "CPAL_ASIO_DIR=$(cygpath -w "$sdk")" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p soundcheck-desktop --all-targets --features asio -- -D warnings
 
   # The VST3 helper (#70, ADR 0008): `desktop/vst3-host/`, C++ built with
   # CMake against the VST3 SDK at the tag its CMakeLists pins, with the test
@@ -203,9 +323,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - if: runner.os == 'Linux'
-        run: >-
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
+        uses: awalsh128/cache-apt-pkgs-action@v2
+        with:
+          packages: libwebkit2gtk-4.1-dev libasound2-dev libjack-jackd2-dev libxdo-dev libssl-dev librsvg2-dev
+      # The CMake build, the SDK it fetched included, from the last run with
+      # the same sources: the SDK, most of the build, isn't compiled again,
+      # and only what changed is. A changed CMakeLists or source makes a new
+      # key, which starts from the newest earlier build.
+      - uses: actions/cache@v6
+        with:
+          path: desktop/vst3-host/build
+          key: vst3-build-${{ runner.os }}-${{ hashFiles('desktop/vst3-host/**') }}
+          restore-keys: vst3-build-${{ runner.os }}-
       - run: cmake -S desktop/vst3-host -B desktop/vst3-host/build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build desktop/vst3-host/build --config Release --parallel
       - uses: dtolnay/rust-toolchain@stable

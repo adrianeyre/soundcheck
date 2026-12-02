@@ -12,13 +12,13 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 png = "0.18.1"
 # Encodes an exported mix as MP3: pure Rust, so it builds for WASM too.
-rusty_mp3 = "0.8.0"
+rusty_mp3 = "1.2.2"
 # Reads a Plugin's manifest, which is JSON the Plugin writes (ADR 0003).
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.154"
 symphonia = { version = "0.6.1", default-features = false, features = ["adpcm", "flac", "mp3", "pcm", "wav", "id3v2"] }
-wasm-bindgen = "0.2.128"
+wasm-bindgen = "0.2.130"
 
 [build-dependencies]
 # Reads the app's version out of the root package.json (build.rs).
-serde_json = "1.0.151"
+serde_json = "1.0.154"

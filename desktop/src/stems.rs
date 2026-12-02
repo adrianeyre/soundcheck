@@ -16,8 +16,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use ort::environment::Environment;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::value::{Outlet, TensorElementType, TensorRef, ValueType};
@@ -82,6 +83,22 @@ pub fn install(app_data: &Path, from: &Path) -> Result<(), String> {
     })
 }
 
+/// The process's one ONNX Runtime environment, which every session is made
+/// in: ONNX Runtime allows only one, so it is made the first time a model is
+/// opened, once even when two threads open one at the same moment, and kept.
+fn environment() -> Result<&'static Environment, String> {
+    static ENVIRONMENT: OnceLock<Result<Environment, String>> = OnceLock::new();
+    ENVIRONMENT
+        .get_or_init(|| {
+            ort::init()
+                .with_name("soundcheck")
+                .build()
+                .map_err(|error| format!("ONNX Runtime couldn't start: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 /// htdemucs, loaded into ONNX Runtime.
 pub struct Model {
     session: Session,
@@ -97,7 +114,7 @@ impl Model {
 
     fn open(path: &Path, level: GraphOptimizationLevel) -> Result<Self, String> {
         let not_onnx = |error: ort::Error| format!("This isn't an ONNX model: {error}");
-        let session = Session::builder()
+        let session = Session::builder(environment()?)
             .map_err(not_onnx)?
             .with_optimization_level(level)
             .map_err(|error| not_onnx(error.into()))?

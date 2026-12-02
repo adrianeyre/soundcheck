@@ -443,18 +443,24 @@ test("the platform's fetch makes the Request, with the key and the gateway's hea
   expect(seen[0]?.headers.get("x-team")).toBe("audio");
 });
 
-test("on the desktop every header reaches Rust through the HTTP plugin's fetch", async () => {
-  // Tauri's IPC, faked: the plugin hands the request to Rust in `fetch`,
-  // sends it in `fetch_send` and streams the body back a chunk at a time,
-  // a last byte of 1 ending it.
-  const sent: { url: string; headers: [string, string][] }[] = [];
-  const chunks = [[...SAID, 0], [1]];
-  mockIPC((cmd, payload) => {
-    const args = payload as Record<string, unknown>;
+/** What the HTTP plugin hands Rust for one request. */
+type ClientConfig = { url: string; headers: [string, string][] };
+
+type Invoke = (cmd: string, args?: unknown, options?: { headers?: HeadersInit }) => Promise<unknown>;
+
+/**
+ * Tauri's IPC, faked for the HTTP plugin, which replies with `body`. The
+ * plugin hands the request to Rust in `fetch`, its config URL-encoded in the
+ * call's `client-config` header (mockIPC doesn't pass a call's headers on, so
+ * `fetch` is caught before it); it sends it in `fetch_send` and streams the
+ * body back a chunk at a time, a last byte of 1 ending it. Returns each
+ * request's config as the plugin sends it.
+ */
+function mockHttpPlugin(body: Uint8Array): ClientConfig[] {
+  const sent: ClientConfig[] = [];
+  const chunks = [[...body, 0], [1]];
+  mockIPC((cmd) => {
     switch (cmd) {
-      case "plugin:http|fetch":
-        sent.push(args.clientConfig as (typeof sent)[number]);
-        return 1;
       case "plugin:http|fetch_send":
         return { status: 200, statusText: "OK", url: sent[0]?.url, headers: [["content-type", "application/json"]], rid: 2 };
       case "plugin:http|fetch_read_body":
@@ -463,6 +469,19 @@ test("on the desktop every header reaches Rust through the HTTP plugin's fetch",
         return null;
     }
   });
+  const internals = (window as unknown as Record<string, { invoke: Invoke }>)["__TAURI_INTERNALS__"]!;
+  const invoke = internals.invoke;
+  internals.invoke = (cmd, args, call) => {
+    if (cmd !== "plugin:http|fetch") return invoke(cmd, args, call);
+    const config = new Headers(call?.headers).get("client-config") ?? "{}";
+    sent.push(JSON.parse(decodeURIComponent(config)) as ClientConfig);
+    return Promise.resolve(1);
+  };
+  return sent;
+}
+
+test("on the desktop every header reaches Rust through the HTTP plugin's fetch", async () => {
+  const sent = mockHttpPlugin(SAID);
 
   await requestThrough(tauriFetch);
 
@@ -496,22 +515,7 @@ const PROVIDER_REPLIES = [
 ] as const;
 
 test.each(PROVIDER_REPLIES)("on the desktop $provider's requests go through the HTTP plugin's fetch", async ({ provider, url, reply }) => {
-  const sent: { url: string; headers: [string, string][] }[] = [];
-  const chunks = [[...new TextEncoder().encode(JSON.stringify(reply)), 0], [1]];
-  mockIPC((cmd, payload) => {
-    const args = payload as Record<string, unknown>;
-    switch (cmd) {
-      case "plugin:http|fetch":
-        sent.push(args.clientConfig as (typeof sent)[number]);
-        return 1;
-      case "plugin:http|fetch_send":
-        return { status: 200, statusText: "OK", url: sent[0]?.url, headers: [["content-type", "application/json"]], rid: 2 };
-      case "plugin:http|fetch_read_body":
-        return chunks.shift();
-      default:
-        return null;
-    }
-  });
+  const sent = mockHttpPlugin(new TextEncoder().encode(JSON.stringify(reply)));
   const baseUrl = provider === "gemini" ? "https://gateway.example.com" : "https://gateway.example.com/v1";
   const keyStore = memoryKeyStore(
     JSON.stringify({ provider, connections: { [provider]: { apiKey: "sk-test", baseUrl, customHeaders: "x-team: audio" } } }),

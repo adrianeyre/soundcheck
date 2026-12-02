@@ -1,5 +1,16 @@
 # Soundcheck
 
+[![CI](https://github.com/adrianeyre/soundcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/adrianeyre/soundcheck/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/adrianeyre/soundcheck/graph/badge.svg?branch=main)](https://codecov.io/gh/adrianeyre/soundcheck)
+[![Release](https://github.com/adrianeyre/soundcheck/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/adrianeyre/soundcheck/actions/workflows/release.yml)
+[![Installers](https://github.com/adrianeyre/soundcheck/actions/workflows/installers.yml/badge.svg)](https://github.com/adrianeyre/soundcheck/actions/workflows/installers.yml)
+[![Pages](https://img.shields.io/github/deployments/adrianeyre/soundcheck/github-pages?label=pages&logo=github)](https://adrianeyre.github.io/soundcheck/)
+[![Latest release](https://img.shields.io/github/v/release/adrianeyre/soundcheck?sort=semver)](https://github.com/adrianeyre/soundcheck/releases/latest)
+[![Node](https://img.shields.io/badge/node-%3E%3D26-339933?logo=node.js&logoColor=white)](package.json)
+[![pnpm](https://img.shields.io/badge/pnpm-%3E%3D12-F69220?logo=pnpm&logoColor=white)](package.json)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org)
+[![semantic-release](https://img.shields.io/badge/semantic--release-conventionalcommits-e10079?logo=semantic-release)](https://github.com/semantic-release/semantic-release)
+
 A music-creation app (a DAW) whose Assistant can edit and listen to your song.
 
 **[Website](https://adrianeyre.github.io/soundcheck/)** ·
@@ -554,13 +565,13 @@ Every Release on the
 Desktop App for **Windows** (`Soundcheck_<version>_x64-setup.exe`), **macOS**
 (`Soundcheck_<version>_aarch64.dmg`) and **Linux**
 (`Soundcheck_<version>_amd64.AppImage` and `.deb`), built by
-`.github/workflows/release.yml` from the version's tag, and one zip per
+`.github/workflows/installers.yml` from the version's tag, and one zip per
 system holding them: `Soundcheck_<version>_windows.zip`, `_macos.zip` and
 `_linux.zip`. A Release is a draft
-until all of them are on it. If a run fails after tagging, the next run
-finishes the newest tag's draft; any tag's installers can also be built by
-hand, with *Actions → Release → Run workflow* and the tag, or
-`gh workflow run release.yml -f tag=v1.6.0`. Building an older tag never
+until all of them are on it. If an Installers run fails, the next Release run
+starts another for the newest tag's draft; any tag's installers can also be
+built by hand, with *Actions → Installers → Run workflow* and the tag, or
+`gh workflow run installers.yml -f tag=v1.6.0`. Building an older tag never
 makes it the latest Release.
 
 The installed Desktop App **updates itself** (#74,
@@ -626,7 +637,10 @@ secrets as environment variables to sign.
 [semantic-release](https://github.com/semantic-release/semantic-release), from
 the [Conventional Commits](https://www.conventionalcommits.org) merged since
 the last one, so nobody sets a version or pushes a tag. `.github/workflows/release.yml`
-runs on every push to `main`:
+runs on every push to `main`, in about five minutes, and starts
+`.github/workflows/installers.yml` for the version it made, which builds the
+installers in a run of their own
+([ADR 0018](docs/architectural-decision-record/0018-the-installers-build-in-a-run-of-their-own.md)):
 
 1. **Verify:** the same checks as a pull request (`ci.yml`), on what was
    merged.
@@ -640,15 +654,16 @@ runs on every push to `main`:
    `chore(release): <version> [skip ci]`, tags `v<version>`, and makes a
    **draft** GitHub Release with the notes. It also comments on the pull
    requests and issues it released.
-3. **Build:** the Windows installer, the Mac app and disk image, and the
-   Linux packages, from that tag, signed with whichever secrets are set.
-4. **Publish:** it checks every update package's signature against the
+3. **Build** (the Installers run): the Windows installer, the Mac app and
+   disk image, and the Linux packages, from that tag, at once, signed with
+   whichever secrets are set.
+4. **Publish** (the Installers run, once all three are built): it checks every update package's signature against the
    committed public key and the version, as the app will, and writes
    `latest.json`. Then it puts the installers, the update packages and
    `latest.json` on the draft, and publishes it, so the latest Release never
    lacks them.
-5. **Pages:** the Browser Version, built from `main` with the new version,
-   deployed to GitHub Pages.
+5. **Pages** (the Release run, once the version is made): the Browser
+   Version, built from `main` with the new version, deployed to GitHub Pages.
 
 A version with a `-`, such as `1.1.0-rc.1`, is a pre-release, which installed
 copies don't update to. A Release made while the public key is committed but
@@ -1056,6 +1071,17 @@ Run from the repo root:
 | `pnpm typecheck` | TypeScript, against a fresh engine build |
 
 `lint`, `typecheck`, `test` and `build` must all pass before a commit.
+
+CI (`.github/workflows/ci.yml`) runs the same checks on every pull request,
+split into jobs that run at once (Rust and JavaScript lint, the engine, the UI
+build, the UI tests in three shards, the website, the Relay, the desktop host
+on Windows, macOS and Linux, its ASIO build, and the VST3 helper), so a run
+takes as long as its slowest job, about three minutes. The engine's, the UI's
+and the website's tests send their coverage to
+[Codecov](https://codecov.io/gh/adrianeyre/soundcheck), which needs the
+repository's `CODECOV_TOKEN` secret; without it the upload is skipped and CI
+still passes. Locally, `pnpm --filter @soundcheck/app test --coverage` writes
+the UI's to `app/coverage/`.
 
 ## Projects on disk
 

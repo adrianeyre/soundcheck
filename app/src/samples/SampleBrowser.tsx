@@ -422,6 +422,8 @@ function Browser({
       const by = command.by ?? 1;
       show(at < 0 ? rows[by > 0 ? 0 : rows.length - 1]! : rows[Math.min(Math.max(from + by, 0), rows.length - 1)]!);
     } else if (command.action === "open") {
+      // The command is the outside event; opening the folder it asks for is what running it means.
+      // oxlint-disable-next-line react/set-state-in-effect
       setOpen(row, true);
       show(row, true);
     } else if ((row.kind === "root" || row.kind === "folder") && row.expanded) {
@@ -439,7 +441,7 @@ function Browser({
     }
     report.current = false;
     // The rows and selection are read as they are when the command comes: only a new command runs it.
-    // oxlint-disable-next-line react/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps, react/exhaustive-effect-dependencies
   }, [command]);
 
   const onTreeKey = (event: KeyboardEvent<HTMLElement>) => {
