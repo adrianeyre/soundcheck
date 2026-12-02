@@ -80,10 +80,23 @@ jobs:
       - run: node --test scripts/check-example-plugins.test.ts scripts/check-web-build.test.ts scripts/sign-windows.test.ts scripts/sign-macos.test.ts scripts/updater.test.ts
 
   # The engine, the Plugin SDK, the test Plugins' own checks of their expected
-  # output, and the example Plugins' own tests, with coverage. The desktop and
-  # app jobs build all four Plugins for wasm32 and play them through wasmtime
-  # and WebAssembly; the desktop host's tests are the `desktop` job's.
+  # output, and the example Plugins' own tests. The desktop and app jobs
+  # build all four Plugins for wasm32 and play them through wasmtime and
+  # WebAssembly; the desktop host's tests are the `desktop` job's.
   engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: >-
+          cargo test -p soundcheck-engine -p soundcheck-sdk -p soundcheck-test-effect -p soundcheck-test-instrument
+          -p soundcheck-example-bitcrusher -p soundcheck-example-wavetable
+
+  # The same tests again, instrumented, for their coverage, beside `engine`
+  # rather than in its place: instrumented code is slower, so the tests that
+  # time the engine against real time are `engine`'s alone.
+  engine-coverage:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -101,6 +114,7 @@ jobs:
           cargo llvm-cov --lcov --output-path lcov.info
           -p soundcheck-engine -p soundcheck-sdk -p soundcheck-test-effect -p soundcheck-test-instrument
           -p soundcheck-example-bitcrusher -p soundcheck-example-wavetable
+          -- --skip fit_in_the_load_budget --skip faster_than_real_time
       - if: ${{ !cancelled() }}
         uses: codecov/codecov-action@v7
         with:
@@ -267,14 +281,25 @@ jobs:
       - run: cargo test -p soundcheck-desktop
 
   # The `asio` feature (the README's "Low latency: ASIO") compiles, so it
-  # can't break unseen. With CPAL_ASIO_DIR unset, cpal's asio-sys downloads
-  # the ASIO SDK from Steinberg into the runner's temp folder itself, and
-  # nothing redistributes it; its bindgen finds the LLVM the Windows runner
-  # has installed. Apart from `desktop`, so the Windows row isn't twice as long.
+  # can't break unseen. The ASIO SDK is downloaded from Steinberg here, into
+  # the runner's temp folder, and nothing redistributes it; its bindgen finds
+  # the LLVM the Windows runner has installed. Apart from `desktop`, so the
+  # Windows row isn't twice as long.
   desktop-asio:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      # cpal's asio-sys downloads the SDK itself when CPAL_ASIO_DIR is unset,
+      # then takes the first folder in the temp folder whose name starts
+      # with "asio" for it, which on the runner isn't always the SDK's. So
+      # the SDK is unpacked to a folder of its own and CPAL_ASIO_DIR names it.
+      - shell: bash
+        run: |
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/asiosdk.zip" https://www.steinberg.net/asiosdk
+          unzip -q "$RUNNER_TEMP/asiosdk.zip" -d "$RUNNER_TEMP/asiosdk"
+          sdk=$(dirname "$(find "$RUNNER_TEMP/asiosdk" -maxdepth 3 -type d -name host | head -n 1)")
+          test -d "$sdk/common"
+          echo "CPAL_ASIO_DIR=$(cygpath -w "$sdk")" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
